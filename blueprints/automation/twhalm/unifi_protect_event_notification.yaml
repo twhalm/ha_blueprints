@@ -1,0 +1,214 @@
+blueprint:
+  name: UniFi Protect Event Notification
+  description: >
+    Send one immediate notification with an event thumbnail, then silently
+    update that same notification with the event video when it is available.
+  domain: automation
+  author: twhalm
+  homeassistant:
+    min_version: "2024.6.0"
+
+  input:
+    event:
+      name: Event
+      icon: mdi:motion-sensor
+      description: Choose which UniFi Protect event to monitor.
+      input:
+        event_entity:
+          name: Protect event entity
+          description: The event entity provided by the UniFi Protect integration.
+          selector:
+            entity:
+              filter:
+                - domain: event
+
+        event_type:
+          name: Event type
+          default: person
+          selector:
+            select:
+              mode: dropdown
+              options:
+                - label: Person
+                  value: person
+                - label: Animal
+                  value: animal
+                - label: Vehicle
+                  value: vehicle
+                - label: License plate
+                  value: license_plate
+                - label: Package
+                  value: package
+                - label: Face
+                  value: face
+                - label: Car
+                  value: car
+                - label: Pet
+                  value: pet
+                - label: Doorbell ring
+                  value: ring
+
+    notifications:
+      name: Notifications
+      icon: mdi:bell
+      description: Configure the notification sent to your phones.
+      input:
+        notification_service:
+          name: Notification service
+          description: Your Home Assistant notification group or mobile app service.
+          default: notify.notify_phones
+          selector:
+            text:
+
+        notification_title:
+          name: Notification title
+          default: Someone is at the front door
+          selector:
+            text:
+
+        notification_message:
+          name: Notification message
+          default: Front Door
+          selector:
+            text:
+
+        notification_tag:
+          name: Notification tag
+          description: Use a different tag for each automation.
+          default: front_doorbell
+          selector:
+            text:
+
+        notification_channel:
+          name: Android notification channel
+          default: Doorbell Full Screen
+          selector:
+            text:
+
+        dashboard_url:
+          name: Initial tap action
+          description: Where to go if the notification is tapped before the video update.
+          default: /dashboard-cameras/front-doorbell
+          selector:
+            text:
+
+    behavior:
+      name: Behavior
+      icon: mdi:cog
+      description: Configure timing and how repeated events are handled.
+      input:
+        video_delay:
+          name: Video delay
+          description: Wait this long before attempting to attach the event video.
+          default: 12
+          selector:
+            number:
+              min: 0
+              max: 120
+              unit_of_measurement: seconds
+              mode: box
+
+        cooldown_seconds:
+          name: Cooldown
+          description: Minimum time between notifications. Set to 0 to disable.
+          default: 0
+          selector:
+            number:
+              min: 0
+              max: 3600
+              unit_of_measurement: seconds
+              mode: box
+
+        wake_screen:
+          name: Wake phone screen
+          default: true
+          selector:
+            boolean:
+
+        automation_mode:
+          name: Automation mode
+          default: single
+          selector:
+            select:
+              mode: dropdown
+              options:
+                - single
+                - restart
+                - queued
+
+variables:
+  notification_service: !input notification_service
+  notification_title: !input notification_title
+  notification_message: !input notification_message
+  notification_tag: !input notification_tag
+  notification_channel: !input notification_channel
+  dashboard_url: !input dashboard_url
+  cooldown_seconds: !input cooldown_seconds
+  wake_screen: !input wake_screen
+
+triggers:
+  - trigger: event.received
+    target:
+      entity_id: !input event_entity
+    options:
+      event_type:
+        - !input event_type
+
+conditions:
+  - condition: template
+    value_template: >
+      {{ cooldown_seconds | int == 0
+         or this.attributes.last_triggered is none
+         or (now() - this.attributes.last_triggered).total_seconds()
+            >= cooldown_seconds | int }}
+
+actions:
+  - if:
+      - condition: template
+        value_template: "{{ wake_screen }}"
+    then:
+      - action: !input notification_service
+        data:
+          message: command_screen_on
+
+  # First notification: show the event thumbnail and alert normally.
+  - action: !input notification_service
+    data:
+      title: "{{ notification_title }}"
+      message: "{{ notification_message }}"
+      data:
+        tag: "{{ notification_tag }}"
+        channel: "{{ notification_channel }}"
+        importance: max
+        priority: high
+        ttl: 0
+        visibility: public
+        vibrationPattern: "100, 300, 100, 300, 100, 300"
+        image: >-
+          /api/unifiprotect/thumbnail/{{ config_entry_id(trigger.entity_id) }}/{{ trigger.to_state.attributes.event_id }}
+        clickAction: "{{ dashboard_url }}"
+
+  - delay:
+      seconds: !input video_delay
+
+  # Second notification: same tag replaces the first; alert_once prevents
+  # another sound or vibration. Tapping now opens this specific event clip.
+  - action: !input notification_service
+    data:
+      title: "{{ notification_title }}"
+      message: "{{ notification_message }}"
+      data:
+        tag: "{{ notification_tag }}"
+        channel: "{{ notification_channel }}"
+        importance: max
+        priority: high
+        ttl: 0
+        visibility: public
+        alert_once: true
+        video: >-
+          /api/unifiprotect/video/{{ config_entry_id(trigger.entity_id) }}/{{ trigger.to_state.attributes.event_id }}
+        clickAction: >-
+          /api/unifiprotect/video/{{ config_entry_id(trigger.entity_id) }}/{{ trigger.to_state.attributes.event_id }}
+
+mode: !input automation_mode
+max_exceeded: silent

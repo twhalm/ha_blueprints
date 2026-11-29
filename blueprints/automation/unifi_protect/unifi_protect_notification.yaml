@@ -2,6 +2,7 @@ blueprint:
   name: UniFi Protect Event Notification
   description: >
     Sends an immediate thumbnail notification, followed by an event video.
+    Select the receiving phones directly from registered Mobile App devices.
   domain: automation
   homeassistant:
     min_version: "2024.6.0"
@@ -48,13 +49,19 @@ blueprint:
     notifications:
       name: Notifications
       icon: mdi:bell
-      description: Configure what appears on your phones.
+      description: Select the phones that should receive notifications.
       input:
-        notification_service:
-          name: Notification service
-          default: notify.notify_phones
+        notification_devices:
+          name: Phones to notify
+          description: >
+            Select one or more devices registered with the Home Assistant
+            Companion App. The device name must correspond to its
+            notify.mobile_app service name after slugification.
+          default: []
           selector:
-            text:
+            device:
+              integration: mobile_app
+              multiple: true
 
         notification_title:
           name: Notification title
@@ -134,6 +141,7 @@ blueprint:
                 - queued
 
 variables:
+  notification_devices: !input notification_devices
   notification_title: !input notification_title
   notification_message: !input notification_message
   video_message: !input video_message
@@ -160,47 +168,69 @@ conditions:
             >= cooldown_seconds | int }}
 
 actions:
+  # Wake each selected phone, if requested.
   - if:
       - condition: template
         value_template: "{{ wake_screen }}"
     then:
-      - action: !input notification_service
-        data:
-          message: command_screen_on
+      - repeat:
+          for_each: "{{ notification_devices }}"
+          sequence:
+            - variables:
+                mobile_notify_action: >-
+                  notify.mobile_app_{{ device_attr(repeat.item, 'name') | slugify }}
+            - action: "{{ mobile_notify_action }}"
+              data:
+                message: command_screen_on
 
-  - action: !input notification_service
-    data:
-      title: "{{ notification_title }}"
-      message: "{{ notification_message }}"
-      data:
-        tag: "{{ notification_tag }}"
-        channel: "{{ notification_channel }}"
-        importance: max
-        priority: high
-        ttl: 0
-        visibility: public
-        vibrationPattern: "100, 300, 100, 300, 100, 300"
-        image: >-
-          /api/unifiprotect/thumbnail/{{ config_entry_id(trigger.entity_id) }}/{{ trigger.to_state.attributes.event_id }}
-        clickAction: "{{ dashboard_url }}"
+  # First notification: show the event thumbnail and alert normally.
+  - repeat:
+      for_each: "{{ notification_devices }}"
+      sequence:
+        - variables:
+            mobile_notify_action: >-
+              notify.mobile_app_{{ device_attr(repeat.item, 'name') | slugify }}
+        - action: "{{ mobile_notify_action }}"
+          data:
+            title: "{{ notification_title }}"
+            message: "{{ notification_message }}"
+            data:
+              tag: "{{ notification_tag }}"
+              channel: "{{ notification_channel }}"
+              importance: max
+              priority: high
+              ttl: 0
+              visibility: public
+              vibrationPattern: "100, 300, 100, 300, 100, 300"
+              image: >-
+                /api/unifiprotect/thumbnail/{{ config_entry_id(trigger.entity_id) }}/{{ trigger.to_state.attributes.event_id }}
+              clickAction: "{{ dashboard_url }}"
 
   - delay:
       seconds: !input video_delay
 
-  - action: !input notification_service
-    data:
-      title: "{{ notification_title }}"
-      message: "{{ notification_message }} · {{ video_message }}"
-      data:
-        tag: "{{ notification_tag }}"
-        channel: "{{ notification_channel }}"
-        importance: max
-        priority: high
-        ttl: 0
-        visibility: public
-        alert_once: true
-        video: >-
-          /api/unifiprotect/video/{{ config_entry_id(trigger.entity_id) }}/{{ trigger.to_state.attributes.event_id }}
-        clickAction: "{{ dashboard_url }}"
+  # Second notification: same tag replaces the first; alert_once prevents
+  # another sound or vibration.
+  - repeat:
+      for_each: "{{ notification_devices }}"
+      sequence:
+        - variables:
+            mobile_notify_action: >-
+              notify.mobile_app_{{ device_attr(repeat.item, 'name') | slugify }}
+        - action: "{{ mobile_notify_action }}"
+          data:
+            title: "{{ notification_title }}"
+            message: "{{ notification_message }} · {{ video_message }}"
+            data:
+              tag: "{{ notification_tag }}"
+              channel: "{{ notification_channel }}"
+              importance: max
+              priority: high
+              ttl: 0
+              visibility: public
+              alert_once: true
+              video: >-
+                /api/unifiprotect/video/{{ config_entry_id(trigger.entity_id) }}/{{ trigger.to_state.attributes.event_id }}
+              clickAction: "{{ dashboard_url }}"
 
 mode: !input automation_mode

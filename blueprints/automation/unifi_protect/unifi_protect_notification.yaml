@@ -93,11 +93,6 @@ blueprint:
           selector:
             text:
 
-        dashboard_url:
-          name: Camera dashboard path
-          default: /dashboard-cameras/front-doorbell
-          selector:
-            text:
 
     behavior:
       name: Behavior
@@ -106,7 +101,7 @@ blueprint:
       input:
         video_delay:
           name: Video delay
-          default: 12
+          default: 15
           selector:
             number:
               min: 0
@@ -147,7 +142,6 @@ variables:
   video_message: !input video_message
   notification_tag: !input notification_tag
   notification_channel: !input notification_channel
-  dashboard_url: !input dashboard_url
   cooldown_seconds: !input cooldown_seconds
   wake_screen: !input wake_screen
 
@@ -183,6 +177,10 @@ actions:
               data:
                 message: command_screen_on
 
+  # Give Protect a moment to publish the event thumbnail.
+  - delay:
+      seconds: 2
+
   # First notification: show the event thumbnail and alert normally.
   - repeat:
       for_each: "{{ notification_devices }}"
@@ -202,9 +200,10 @@ actions:
               ttl: 0
               visibility: public
               vibrationPattern: "100, 300, 100, 300, 100, 300"
+              alert_once: true
               image: >-
                 /api/unifiprotect/thumbnail/{{ config_entry_id(trigger.entity_id) }}/{{ trigger.to_state.attributes.event_id }}
-              clickAction: "{{ dashboard_url }}"
+              clickAction: "noAction"
 
   - delay:
       seconds: !input video_delay
@@ -231,6 +230,7 @@ actions:
               alert_once: true
               video: >-
                 /api/unifiprotect/video/{{ config_entry_id(trigger.entity_id) }}/{{ trigger.to_state.attributes.event_id }}
-              clickAction: "{{ dashboard_url }}"
+              clickAction: >-
+                /api/unifiprotect/video/{{ config_entry_id(trigger.entity_id) }}/{{ trigger.to_state.attributes.event_id }}
 
 mode: !input automation_mode

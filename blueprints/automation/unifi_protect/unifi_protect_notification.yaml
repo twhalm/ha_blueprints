@@ -1,7 +1,7 @@
 blueprint:
   name: UniFi Protect Event Notification
   description: >
-    Sends an immediate thumbnail notification, followed by an event video.
+    Sends a notification with an event thumbnail that opens the camera dashboard.
     Select the receiving phones directly from registered Mobile App devices.
   domain: automation
   homeassistant:
@@ -75,12 +75,6 @@ blueprint:
           selector:
             text:
 
-        video_message:
-          name: Video notification message
-          default: Video available
-          selector:
-            text:
-
         notification_tag:
           name: Notification tag
           default: front_doorbell
@@ -93,22 +87,17 @@ blueprint:
           selector:
             text:
 
+        dashboard_url:
+          name: Camera dashboard path
+          default: /dashboard-cameras/front-doorbell
+          selector:
+            text:
 
     behavior:
       name: Behavior
       icon: mdi:cog
-      description: Control timing and how repeated events are handled.
+      description: Control repeated events and phone behavior.
       input:
-        video_delay:
-          name: Video delay
-          default: 15
-          selector:
-            number:
-              min: 0
-              max: 60
-              unit_of_measurement: seconds
-              mode: box
-
         cooldown_seconds:
           name: Cooldown
           default: 0
@@ -139,9 +128,9 @@ variables:
   notification_devices: !input notification_devices
   notification_title: !input notification_title
   notification_message: !input notification_message
-  video_message: !input video_message
   notification_tag: !input notification_tag
   notification_channel: !input notification_channel
+  dashboard_url: !input dashboard_url
   cooldown_seconds: !input cooldown_seconds
   wake_screen: !input wake_screen
 
@@ -181,7 +170,7 @@ actions:
   - delay:
       seconds: 2
 
-  # First notification: show the event thumbnail and alert normally.
+  # Send the thumbnail notification; tapping opens the camera dashboard.
   - repeat:
       for_each: "{{ notification_devices }}"
       sequence:
@@ -200,37 +189,8 @@ actions:
               ttl: 0
               visibility: public
               vibrationPattern: "100, 300, 100, 300, 100, 300"
-              alert_once: true
               image: >-
                 /api/unifiprotect/thumbnail/{{ config_entry_id(trigger.entity_id) }}/{{ trigger.to_state.attributes.event_id }}
-              clickAction: "noAction"
-
-  - delay:
-      seconds: !input video_delay
-
-  # Second notification: same tag replaces the first; alert_once prevents
-  # another sound or vibration.
-  - repeat:
-      for_each: "{{ notification_devices }}"
-      sequence:
-        - variables:
-            mobile_notify_action: >-
-              notify.mobile_app_{{ device_attr(repeat.item, 'name') | slugify }}
-        - action: "{{ mobile_notify_action }}"
-          data:
-            title: "{{ notification_title }}"
-            message: "{{ notification_message }} · {{ video_message }}"
-            data:
-              tag: "{{ notification_tag }}"
-              channel: "{{ notification_channel }}"
-              importance: max
-              priority: high
-              ttl: 0
-              visibility: public
-              alert_once: true
-              video: >-
-                /api/unifiprotect/video/{{ config_entry_id(trigger.entity_id) }}/{{ trigger.to_state.attributes.event_id }}
-              clickAction: >-
-                /api/unifiprotect/video/{{ config_entry_id(trigger.entity_id) }}/{{ trigger.to_state.attributes.event_id }}
+              clickAction: "{{ dashboard_url }}"
 
 mode: !input automation_mode
